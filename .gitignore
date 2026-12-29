@@ -1,0 +1,15 @@
+# Binaries
+/bin/
+/siroqstudio
+*.exe
+
+# Frontend build & dependencies
+web/node_modules/
+web/dist/
+*.tsbuildinfo
+internal/server/dist/*
+!internal/server/dist/.gitkeep
+
+# Local studio runtime & secrets
+.env
+.siroqstudio/
