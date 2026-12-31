@@ -156,3 +156,17 @@ export interface ProjectLoadResponse {
   siroqBinAvailable: boolean
   validation: ValidationResult
 }
+
+export interface BrowseEntry {
+  name: string
+  path: string
+  isSiroq: boolean
+}
+
+export interface BrowseResponse {
+  dir: string
+  parent?: string
+  home?: string
+  isSiroq: boolean
+  entries: BrowseEntry[]
+}

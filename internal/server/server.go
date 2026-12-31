@@ -57,6 +57,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/project", s.handleGetProject)
 	s.mux.HandleFunc("PUT /api/project", s.handleSaveProject)
 	s.mux.HandleFunc("POST /api/project/validate", s.handleValidateProject)
+	s.mux.HandleFunc("GET /api/workspace/browse", s.handleBrowseWorkspace)
 	s.mux.HandleFunc("POST /api/workspace/open", s.handleOpenWorkspace)
 
 	s.mux.HandleFunc("POST /api/siroq/preview", s.handleSiroqPreview)
@@ -98,6 +99,20 @@ func (s *Server) handleGetProject(w http.ResponseWriter, _ *http.Request) {
 		"siroqBinAvailable": siroq.FindBinary() != "",
 		"validation":        model.Validate(p),
 	})
+}
+
+func (s *Server) handleBrowseWorkspace(w http.ResponseWriter, r *http.Request) {
+	dir := r.URL.Query().Get("dir")
+	if strings.TrimSpace(dir) == "" {
+		dir = s.ws.GetDir()
+	}
+	showHidden := r.URL.Query().Get("showHidden") == "true"
+	res, err := workspace.BrowseDir(dir, showHidden)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleOpenWorkspace(w http.ResponseWriter, r *http.Request) {

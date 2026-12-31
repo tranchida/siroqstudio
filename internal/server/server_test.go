@@ -87,4 +87,25 @@ func TestServerEndpoints(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST /api/workspace/open (create=true) = %d: %s", rec.Code, rec.Body.String())
 	}
+
+	// GET /api/workspace/browse on parent of dir (which contains a saved mediation.yaml)
+	req = httptest.NewRequest(http.MethodGet, "/api/workspace/browse?dir="+filepath.Dir(dir), nil)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/workspace/browse = %d: %s", rec.Code, rec.Body.String())
+	}
+	var browse workspace.BrowseResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &browse); err != nil {
+		t.Fatalf("unmarshal browse response: %v", err)
+	}
+	foundSiroq := false
+	for _, e := range browse.Entries {
+		if e.Path == dir && e.IsSiroq {
+			foundSiroq = true
+		}
+	}
+	if !foundSiroq {
+		t.Fatalf("expected browse to detect Siroq bundle at %s, got entries: %+v", dir, browse.Entries)
+	}
 }

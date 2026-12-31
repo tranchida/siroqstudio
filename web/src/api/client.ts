@@ -1,4 +1,5 @@
 import type {
+  BrowseResponse,
   BundleAsset,
   BundleFile,
   Catalog,
@@ -30,6 +31,14 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(project),
     }),
+
+  browseWorkspace: (dir?: string, showHidden = false) => {
+    const params = new URLSearchParams()
+    if (dir) params.set('dir', dir)
+    if (showHidden) params.set('showHidden', 'true')
+    const qs = params.toString()
+    return request<BrowseResponse>(`/api/workspace/browse${qs ? `?${qs}` : ''}`)
+  },
 
   openWorkspace: (dir: string, create = false) =>
     request<ProjectLoadResponse>('/api/workspace/open', {

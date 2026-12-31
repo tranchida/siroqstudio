@@ -8,6 +8,7 @@ import {
   addEdge,
   applyEdgeChanges,
   applyNodeChanges,
+  reconnectEdge,
   useReactFlow,
   type Connection,
   type Edge,
@@ -24,10 +25,10 @@ import {
   Plus,
   Save,
   Workflow,
-  X,
 } from 'lucide-react'
 import { api } from './api/client'
 import { BottomDrawer, type AssetOpenRequest, type DrawerTab } from './components/BottomDrawer'
+import { FolderPickerModal } from './components/FolderPickerModal'
 import { Inspector } from './components/Inspector'
 import { PALETTE_DND_MIME, Palette, type PaletteDragPayload } from './components/Palette'
 import { StudioNode, type StudioFlowNodeData } from './components/StudioNode'
@@ -62,6 +63,7 @@ function StudioApp() {
   const [project, setProject] = useState<MediationProject | null>(null)
   const [activeRouteId, setActiveRouteId] = useState<string>('')
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
   const [bundleFiles, setBundleFiles] = useState<BundleFile[]>([])
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([])
   const [drawerOpen, setDrawerOpen] = useState(true)
@@ -75,11 +77,8 @@ function StudioApp() {
   const [runningTests, setRunningTests] = useState(false)
   const [testResult, setTestResult] = useState<SiroqTestResult | null>(null)
 
-  // Open workspace modal state
+  // Folder picker modal state
   const [openModalVisible, setOpenModalVisible] = useState(false)
-  const [openDirInput, setOpenDirInput] = useState('')
-  const [openCreateDir, setOpenCreateDir] = useState(false)
-  const [openingWorkspace, setOpeningWorkspace] = useState(false)
 
   const notify = useCallback((msg: string) => {
     setToast(msg)
@@ -189,6 +188,7 @@ function StudioApp() {
           setOpenModalVisible(false)
         } else {
           setSelectedNodeId(null)
+          setSelectedEdgeId(null)
         }
       }
     }
@@ -213,15 +213,24 @@ function StudioApp() {
 
   const rfEdges: Edge[] = useMemo(() => {
     if (!activeRoute) return []
-    return activeRoute.edges.map((e) => ({
-      id: e.id,
-      source: e.source,
-      sourceHandle: e.sourceHandle || 'out',
-      target: e.target,
-      targetHandle: e.targetHandle || 'in',
-      type: 'smoothstep',
-    }))
-  }, [activeRoute])
+    return activeRoute.edges.map((e) => {
+      const isSelected = e.id === selectedEdgeId
+      return {
+        id: e.id,
+        source: e.source,
+        sourceHandle: e.sourceHandle || 'out',
+        target: e.target,
+        targetHandle: e.targetHandle || 'in',
+        type: 'smoothstep',
+        selected: isSelected,
+        reconnectable: true,
+        interactionWidth: 20,
+        style: isSelected
+          ? { stroke: '#38bdf8', strokeWidth: 2.5 }
+          : { stroke: '#64748b', strokeWidth: 1.75 },
+      }
+    })
+  }, [activeRoute, selectedEdgeId])
 
   const onNodesChange = useCallback(
     (changes: NodeChange[]) => {
@@ -250,6 +259,9 @@ function StudioApp() {
         const next = applyNodeChanges(modelChanges, current)
         const nextIds = new Set(next.map((n) => n.id))
         const posById = new Map(next.map((n) => [n.id, n.position]))
+        if (selectedNodeId && !nextIds.has(selectedNodeId)) {
+          setSelectedNodeId(null)
+        }
         return {
           ...r,
           nodes: r.nodes
@@ -259,7 +271,7 @@ function StudioApp() {
         }
       })
     },
-    [updateActiveRoute],
+    [updateActiveRoute, selectedNodeId],
   )
 
   const onEdgesChange = useCallback(
@@ -275,6 +287,36 @@ function StudioApp() {
           targetHandle: e.targetHandle,
         }))
         const next = applyEdgeChanges(modelChanges, current)
+        const nextIds = new Set(next.map((e) => e.id))
+        if (selectedEdgeId && !nextIds.has(selectedEdgeId)) {
+          setSelectedEdgeId(null)
+        }
+        return {
+          ...r,
+          edges: next.map((e) => ({
+            id: e.id,
+            source: e.source,
+            sourceHandle: e.sourceHandle || undefined,
+            target: e.target,
+            targetHandle: e.targetHandle || undefined,
+          })),
+        }
+      })
+    },
+    [updateActiveRoute, selectedEdgeId],
+  )
+
+  const onReconnect = useCallback(
+    (oldEdge: Edge, newConnection: Connection) => {
+      updateActiveRoute((r) => {
+        const current: Edge[] = r.edges.map((e) => ({
+          id: e.id,
+          source: e.source,
+          sourceHandle: e.sourceHandle,
+          target: e.target,
+          targetHandle: e.targetHandle,
+        }))
+        const next = reconnectEdge(oldEdge, newConnection, current)
         return {
           ...r,
           edges: next.map((e) => ({
@@ -456,34 +498,24 @@ function StudioApp() {
   }
 
   const handleOpenFolderModal = () => {
-    setOpenDirInput(workspaceDir || '')
-    setOpenCreateDir(false)
     setOpenModalVisible(true)
   }
 
-  const handleConfirmOpenWorkspace = async () => {
-    const dir = openDirInput.trim()
-    if (!dir) return
-    setOpeningWorkspace(true)
-    try {
-      const res = await api.openWorkspace(dir, openCreateDir)
-      setProject(res.project)
-      setActiveRouteId(res.project.routes[0]?.id || '')
-      setSelectedNodeId(null)
-      setMeasuredById({})
-      setWorkspaceDir(res.workspaceDir || dir)
-      setSiroqBinAvailable(Boolean(res.siroqBinAvailable))
-      setBundleFiles(res.files || [])
-      setDiagnostics(res.validation?.diagnostics || [])
-      setTestResult(null)
-      setDirty(false)
-      setOpenModalVisible(false)
-      notify(`Opened ${res.project.metadata.name} (${res.workspaceDir || dir})`)
-    } catch (err) {
-      notify(`Open failed: ${err instanceof Error ? err.message : String(err)}`)
-    } finally {
-      setOpeningWorkspace(false)
-    }
+  const handleSelectWorkspaceDir = async (dir: string, create = false) => {
+    const res = await api.openWorkspace(dir.trim(), create)
+    setProject(res.project)
+    setActiveRouteId(res.project.routes[0]?.id || '')
+    setSelectedNodeId(null)
+    setSelectedEdgeId(null)
+    setMeasuredById({})
+    setWorkspaceDir(res.workspaceDir || dir)
+    setSiroqBinAvailable(Boolean(res.siroqBinAvailable))
+    setBundleFiles(res.files || [])
+    setDiagnostics(res.validation?.diagnostics || [])
+    setTestResult(null)
+    setDirty(false)
+    setOpenModalVisible(false)
+    notify(`Opened ${res.project.metadata.name} (${res.workspaceDir || dir})`)
   }
 
   const handleSelectDiagnostic = useCallback(
@@ -542,6 +574,7 @@ function StudioApp() {
                 onClick={() => {
                   setActiveRouteId(r.id)
                   setSelectedNodeId(null)
+                  setSelectedEdgeId(null)
                 }}
                 className={[
                   'shrink-0 rounded-lg px-2.5 py-1 font-mono text-xs transition',
@@ -635,8 +668,21 @@ function StudioApp() {
                 onNodesChange={onNodesChange}
                 onEdgesChange={onEdgesChange}
                 onConnect={onConnect}
-                onNodeClick={(_, node) => setSelectedNodeId(node.id)}
-                onPaneClick={() => setSelectedNodeId(null)}
+                onReconnect={onReconnect}
+                edgesReconnectable
+                deleteKeyCode={['Backspace', 'Delete']}
+                onNodeClick={(_, node) => {
+                  setSelectedNodeId(node.id)
+                  setSelectedEdgeId(null)
+                }}
+                onEdgeClick={(_, edge) => {
+                  setSelectedEdgeId(edge.id)
+                  setSelectedNodeId(null)
+                }}
+                onPaneClick={() => {
+                  setSelectedNodeId(null)
+                  setSelectedEdgeId(null)
+                }}
                 fitView
                 proOptions={{ hideAttribution: true }}
               >
@@ -645,6 +691,25 @@ function StudioApp() {
                 <MiniMap nodeColor="#334155" maskColor="rgba(9, 13, 22, 0.75)" />
               </ReactFlow>
             </div>
+
+            {selectedEdgeId && (
+              <div className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-sky-500/40 bg-slate-900/95 px-3 py-1.5 text-xs text-slate-200 shadow-lg">
+                <span>Liaison sélectionnée — glisse une extrémité pour la déplacer</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateActiveRoute((r) => ({
+                      ...r,
+                      edges: r.edges.filter((e) => e.id !== selectedEdgeId),
+                    }))
+                    setSelectedEdgeId(null)
+                  }}
+                  className="rounded bg-rose-500/20 px-2 py-0.5 font-medium text-rose-300 hover:bg-rose-500/30"
+                >
+                  Supprimer
+                </button>
+              </div>
+            )}
 
             {toast && (
               <div className="pointer-events-none absolute right-4 top-4 rounded-lg border border-sky-500/40 bg-slate-900/95 px-3 py-2 text-xs text-sky-200 shadow-lg">
@@ -712,77 +777,13 @@ function StudioApp() {
         />
       </div>
 
-      {/* Open / Create Workspace Modal */}
-      {openModalVisible && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs"
-          onClick={() => setOpenModalVisible(false)}
-        >
-          <div
-            className="w-full max-w-lg rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-                <FolderOpen className="h-4 w-4 text-amber-400" />
-                Open Siroq Mediation Directory
-              </div>
-              <button
-                onClick={() => setOpenModalVisible(false)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mt-1.5 text-xs text-slate-400">
-              Enter the path to an existing Siroq mediation bundle (containing <code className="text-slate-200">mediation.yaml</code>) or a new directory.
-            </p>
-            <form
-              className="mt-4 space-y-3"
-              onSubmit={(e) => {
-                e.preventDefault()
-                handleConfirmOpenWorkspace()
-              }}
-            >
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Directory Path</label>
-                <input
-                  autoFocus
-                  value={openDirInput}
-                  onChange={(e) => setOpenDirInput(e.target.value)}
-                  placeholder="/path/to/my-mediation"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
-                />
-              </div>
-              <label className="flex items-center gap-2 text-xs text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={openCreateDir}
-                  onChange={(e) => setOpenCreateDir(e.target.checked)}
-                  className="rounded border-slate-700 bg-slate-950"
-                />
-                Create directory if it does not exist
-              </label>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setOpenModalVisible(false)}
-                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={openingWorkspace || !openDirInput.trim()}
-                  className="rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-40"
-                >
-                  {openingWorkspace ? 'Opening...' : 'Open Workspace'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* Interactive Folder Picker Modal */}
+      <FolderPickerModal
+        open={openModalVisible}
+        initialDir={workspaceDir}
+        onClose={() => setOpenModalVisible(false)}
+        onSelectDir={handleSelectWorkspaceDir}
+      />
     </div>
   )
 }

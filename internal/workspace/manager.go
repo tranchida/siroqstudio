@@ -36,7 +36,8 @@ func (m *Manager) GetDir() string {
 
 // SetDir switches the active workspace directory (creating it if create is true).
 func (m *Manager) SetDir(dir string, create bool) error {
-	if strings.TrimSpace(dir) == "" {
+	dir = ExpandHome(dir)
+	if dir == "" {
 		return fmt.Errorf("directory path is required")
 	}
 	abs, err := filepath.Abs(dir)
